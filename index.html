@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WhatsApp Custom Cloud</title>
+    <style>
+        body { background: #0b141a; color: #e9edef; font-family: sans-serif; margin: 0; display: flex; height: 100vh; justify-content: center; align-items: center; }
+        
+        #login-box { background: #111b21; padding: 30px; border-radius: 10px; text-align: center; border: 1px solid #222e35; }
+        #login-box input { background: #2a3942; border: none; padding: 12px; color: white; border-radius: 5px; margin-bottom: 15px; width: 200px; font-size: 16px; }
+        #login-box button { background: #00a884; border: none; padding: 12px 25px; color: #111b21; font-weight: bold; border-radius: 5px; cursor: pointer; }
+
+        #app-container { display: none; width: 100%; height: 100vh; max-width: 900px; background: #222e35; display: none; }
+        
+        /* Barra Lateral de Chats */
+        .sidebar { width: 30%; background: #111b21; border-right: 1px solid #222e35; display: flex; flex-direction: column; }
+        .sidebar-header { padding: 20px; background: #202c33; font-weight: bold; color: #00a884; border-bottom: 1px solid #222e35; }
+        .lista-salas { flex-grow: 1; overflow-y: auto; }
+        .sala-item { padding: 15px 20px; border-bottom: 1px solid #222e35; cursor: pointer; font-size: 0.95em; transition: 0.2s; }
+        .sala-item:hover { background: #202c33; }
+        .sala-activa { background: #2a3942 !important; font-weight: bold; border-left: 4px solid #00a884; }
+
+        /* Contenedor del Chat Activo */
+        .chat-area { width: 70%; background: #0b141a; display: flex; flex-direction: column; }
+        .chat-header { padding: 17px; background: #202c33; font-weight: bold; font-size: 1.05em; }
+        #monitor { flex-grow: 1; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; background-image: radial-gradient(#202c33 1px, transparent 0); background-size: 15px 15px; }
+        
+        /* Burbujas */
+        .burbuja { padding: 8px 12px; border-radius: 8px; max-width: 70%; font-size: 0.95em; position: relative; line-height: 1.4; }
+        .yo { background: #005c4b; color: #e9edef; align-self: flex-end; }
+        .otro { background: #202c33; color: #e9edef; align-self: flex-start; }
+        .remitente { font-size: 0.75em; color: #00a884; font-weight: bold; display: block; margin-bottom: 2px; }
+        .hora { font-size: 0.65em; color: #8696a0; float: right; margin-top: 5px; margin-left: 10px; }
+
+        .input-area { padding: 10px 20px; background: #202c33; display: flex; gap: 10px; align-items: center; }
+        .input-area input { flex-grow: 1; background: #2a3942; border: none; padding: 12px; color: white; border-radius: 8px; font-size: 15px; }
+        .input-area button { background: #00a884; border: none; padding: 12px 20px; border-radius: 8px; font-weight: bold; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+    <div id="login-box">
+        <h2 style="color: #00a884; margin-top: 0;">💬 Ingresa tu Usuario</h2>
+        <input type="text" id="userInput" placeholder="Ej: alejo, joel..."><br>
+        <button onclick="identificarse()">Entrar</button>
+    </div>
+
+    <div id="app-container">
+        <div class="sidebar">
+            <div class="sidebar-header">📱 Mis Chats Privados</div>
+            <div class="lista-salas" id="listaSalasDiv"></div>
+        </div>
+        <div class="chat-area">
+            <div class="chat-header" id="tituloChatActivo">Selecciona un chat para empezar</div>
+            <div id="monitor"></div>
+            <div class="input-area">
+                <input type="text" id="msgInput" placeholder="Escribe un mensaje seguro..." onkeypress="detectarEnter(event)">
+                <button onclick="enviarMensaje()">Enviar</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const socket = new WebSocket(`${protocol}//${window.location.host}`);
+        
+        let miUsuario = "";
+        let salaSeleccionada = "";
+        let misSalasData = {};
+
+        socket.onmessage = (event) => {
+            const json = JSON.parse(event.data);
+
+            if (json.type === 'error') {
+                alert(json.texto);
+            } else if (json.type === 'init') {
+                miUsuario = json.usuario;
+                misSalasData = json.salas;
+                
+                // Mostrar la app y ocultar el login
+                document.getElementById('login-box').style.display = 'none';
+                const appContainer = document.getElementById('app-container');
+                appContainer.style.display = 'flex';
+                
+                renderizarListaSalas();
+            } else if (json.type === 'msg') {
+                // Llegó un mensaje en tiempo real para alguna sala
+                const idSala = json.sala;
+                misSalasData[idSala].mensajes.push(json.data);
+
+                // Si es la sala que tengo abierta en pantalla, pinto el mensaje de inmediato
+                if (idSala === salaSeleccionada) {
+                    dibujarBurbuja(json.data);
+                }
+            }
+        };
+
+        function identificarse() {
+            const nombre = document.getElementById('userInput').value.trim();
+            if (nombre) {
+                socket.send(JSON.stringify({ type: 'login', nombre: nombre }));
+            }
+        }
+
+        function renderizarListaSalas() {
+            const listaDiv = document.getElementById('listaSalasDiv');
+            listaDiv.innerHTML = '';
+
+            for (const idSala in misSalasData) {
+                const div = document.createElement('div');
+                div.className = `sala-item ${idSala === salaSeleccionada ? 'sala-activa' : ''}`;
+                div.textContent = misSalasData[idSala].nombre;
+                div.onclick = () => abrirSala(idSala);
+                listaDiv.appendChild(div);
+            }
+        }
+
+        function abrirSala(idSala) {
+            salaSeleccionada = idSala;
+            renderizarListaSalas();
+            
+            document.getElementById('tituloChatActivo').textContent = misSalasData[idSala].nombre;
+            const monitor = document.getElementById('monitor');
+            monitor.innerHTML = ''; // Limpiar pantalla
+
+            // Dibujar todo el historial guardado en esa sala
+            misSalasData[idSala].mensajes.forEach(msg => dibujarBurbuja(msg));
+        }
+
+        function dibujarBurbuja(msg) {
+            const monitor = document.getElementById('monitor');
+            const div = document.createElement('div');
+            const esMio = msg.remitente === miUsuario;
+            
+            div.className = `burbuja ${esMio ? 'yo' : 'otro'}`;
+            div.innerHTML = `
+                ${!esMio ? `<span class="remitente">${msg.remitente}</span>` : ''}
+                <span>${msg.texto}</span>
+                <span class="hora">${msg.fecha}</span>
+            `;
+            monitor.appendChild(div);
+            monitor.scrollTop = monitor.scrollHeight;
+        }
+
+        function enviarMensaje() {
+            const input = document.getElementById('msgInput');
+            const texto = input.value.trim();
+
+            if (texto && salaSeleccionada) {
+                socket.send(JSON.stringify({
+                    type: 'msg',
+                    sala: salaSeleccionada,
+                    texto: texto
+                }));
+                input.value = '';
+            }
+        }
+
+        function detectarEnter(e) {
+            if (e.key === 'Enter') enviarMensaje();
+        }
+    </script>
+</body>
+</html>
